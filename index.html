@@ -17,14 +17,19 @@
 <div id="view-overview">
   <header>
     <h1>Scanager</h1>
-    <button class="icon" id="themeToggle" title="Toggle theme">◐</button>
+    <div class="row" style="gap:6px;">
+      <button class="icon" id="settingsToggle" title="Settings">⚙</button>
+      <button class="icon" id="themeToggle" title="Toggle theme">◐</button>
+    </div>
   </header>
   <p class="sub">Turn photos into clean, straightened PDF pages — entirely in your browser. Nothing is uploaded.</p>
 
-  <input type="file" id="fileInput" accept="image/*" multiple capture="environment">
+  <input type="file" id="fileInputCamera" accept="image/*" capture="environment">
+  <input type="file" id="fileInputFiles" accept="image/*" multiple>
 
   <div class="btn-row">
-    <button id="addPhotosBtn">Add photos</button>
+    <button id="takePhotoBtn">📷 Take photo</button>
+    <button id="chooseFilesBtn" class="secondary">🖼 Choose files</button>
   </div>
 
   <div id="pageList"></div>
@@ -33,7 +38,7 @@
     <button id="createPdfBtn" class="secondary" disabled>Create PDF</button>
   </div>
 
-  <footer>Scanager - Manage your Scans · v0.1.0</footer>
+  <footer>Scanager - Manage your Scans · v0.2.0</footer>
 </div>
 
 <!-- ===================== EDITOR ===================== -->
@@ -43,6 +48,11 @@
     <span class="label-main" id="editorTitle">New page</span>
     <span style="width:36px"></span>
   </header>
+
+  <div class="card">
+    <label for="pageNameInput" class="field-label">Page name (optional)</label>
+    <input type="text" id="pageNameInput" placeholder="e.g. Invoice, Contract p.1 …">
+  </div>
 
   <div class="type-select" id="typeSelect">
     <button class="type-btn" data-type="a4p">A4 Portrait<small>210×297mm</small></button>
@@ -70,8 +80,11 @@
   </div>
 
   <div class="card canvas-card">
-    <canvas id="editCanvas"></canvas>
-    <p class="canvas-hint">Drag the four corner markers onto the edges of the page.</p>
+    <div class="canvas-wrap" id="canvasWrap">
+      <canvas id="editCanvas"></canvas>
+      <canvas id="loupeCanvas" width="130" height="130"></canvas>
+    </div>
+    <p class="canvas-hint">Drag the four corner markers onto the edges of the page. Double-tap a corner for a magnified, slow-motion precision drag.</p>
     <div class="canvas-tools">
       <button id="rotateBtn">Rotate 90°</button>
       <button id="resetCornersBtn">Reset corners</button>
@@ -85,11 +98,48 @@
       <span class="qty-val" id="brightnessVal">0</span>
     </div>
     <div class="row">
+      <label class="label-main" for="exposureSlider">Exposure</label>
+      <input type="range" id="exposureSlider" min="-100" max="100" value="0">
+      <span class="qty-val" id="exposureVal">0</span>
+    </div>
+    <div class="row">
       <label class="label-main" for="contrastSlider">Contrast</label>
       <input type="range" id="contrastSlider" min="-100" max="100" value="0">
       <span class="qty-val" id="contrastVal">0</span>
     </div>
+    <div class="row">
+      <label class="label-main" for="shadowsSlider">Shadows</label>
+      <input type="range" id="shadowsSlider" min="-100" max="100" value="0">
+      <span class="qty-val" id="shadowsVal">0</span>
+    </div>
+    <div class="row">
+      <label class="label-main" for="highlightsSlider">Highlights</label>
+      <input type="range" id="highlightsSlider" min="-100" max="100" value="0">
+      <span class="qty-val" id="highlightsVal">0</span>
+    </div>
+    <div class="row">
+      <label class="label-main" for="saturationSlider">Saturation</label>
+      <input type="range" id="saturationSlider" min="0" max="100" value="100">
+      <span class="qty-val" id="saturationVal">100</span>
+    </div>
     <button class="enhance-btn" id="autoEnhanceBtn">✨ Auto-enhance for a white page</button>
+  </div>
+
+  <div class="card">
+    <div class="toggle-row">
+      <label class="label-main" for="retouchToggle">Whiten spots / shadows</label>
+      <input type="checkbox" id="retouchToggle">
+    </div>
+    <div id="retouchFields" style="display:none; margin-top:12px;">
+      <p class="canvas-hint" style="margin:0 0 10px;">Paint over stains or shadows directly on the preview below to fade them to white.</p>
+      <div class="row">
+        <label class="label-main" for="brushSizeSlider">Brush size</label>
+        <input type="range" id="brushSizeSlider" min="8" max="70" value="26">
+      </div>
+      <div class="btn-row" style="margin:10px 0 0;">
+        <button id="clearRetouchBtn" class="secondary">Clear retouching</button>
+      </div>
+    </div>
   </div>
 
   <div class="card preview-card">
@@ -109,6 +159,8 @@
 <div class="modal-bg" id="qualityModalBg">
   <div class="modal">
     <h2>Create PDF</h2>
+    <label for="pdfNameInput" class="field-label">PDF name (optional)</label>
+    <input type="text" id="pdfNameInput" placeholder="e.g. Insurance claim" style="margin-bottom:14px;">
     <div class="quality-grid" id="qualityGrid"></div>
     <p class="export-progress" id="exportProgress" style="display:none;"></p>
     <div class="download-area" id="downloadArea" style="display:none;">
@@ -118,6 +170,20 @@
       <button id="generateBtn">Generate PDF</button>
     </div>
     <button class="close" id="closeQualityModal">Close</button>
+  </div>
+</div>
+
+<!-- ===================== SETTINGS MODAL ===================== -->
+<div class="modal-bg" id="settingsModalBg">
+  <div class="modal">
+    <h2>Settings</h2>
+    <div class="row">
+      <label class="label-main" for="importQualitySlider">Photo import quality</label>
+      <input type="range" id="importQualitySlider" min="50" max="100" value="75">
+      <span class="qty-val" id="importQualityVal">75%</span>
+    </div>
+    <p class="canvas-hint" style="margin:10px 0 0;">Every added photo is converted to a JPG at this quality right away, to keep memory use low. Lower values mean smaller files but more visible compression.</p>
+    <button class="close" id="closeSettingsModal">Done</button>
   </div>
 </div>
 
