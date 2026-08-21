@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#131313">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="style.css">
+<title>Scanager - Manage your Scans</title>
+</head>
+<body>
+
+<!-- ===================== OVERVIEW ===================== -->
+<div id="view-overview">
+  <header>
+    <h1>Scanager</h1>
+    <button class="icon" id="themeToggle" title="Toggle theme">◐</button>
+  </header>
+  <p class="sub">Turn photos into clean, straightened PDF pages — entirely in your browser. Nothing is uploaded.</p>
+
+  <input type="file" id="fileInput" accept="image/*" multiple capture="environment">
+
+  <div class="btn-row">
+    <button id="addPhotosBtn">Add photos</button>
+  </div>
+
+  <div id="pageList"></div>
+
+  <div class="btn-row">
+    <button id="createPdfBtn" class="secondary" disabled>Create PDF</button>
+  </div>
+
+  <footer>Scanager - Manage your Scans · v0.1.0</footer>
+</div>
+
+<!-- ===================== EDITOR ===================== -->
+<div id="view-editor">
+  <header>
+    <button class="link" id="backBtn">‹ Back</button>
+    <span class="label-main" id="editorTitle">New page</span>
+    <span style="width:36px"></span>
+  </header>
+
+  <div class="type-select" id="typeSelect">
+    <button class="type-btn" data-type="a4p">A4 Portrait<small>210×297mm</small></button>
+    <button class="type-btn" data-type="a4l">A4 Landscape<small>297×210mm</small></button>
+    <button class="type-btn" data-type="card">Business Card<small>85×55mm</small></button>
+    <button class="type-btn" data-type="square">Square<small>free size</small></button>
+    <button class="type-btn" data-type="custom">Custom<small>free size</small></button>
+  </div>
+
+  <div class="size-fields" id="squareFields" style="display:none;">
+    <div class="field">
+      <label for="squareSize">Size (mm)</label>
+      <input type="number" id="squareSize" min="5" max="2000" value="100">
+    </div>
+  </div>
+  <div class="size-fields" id="customFields" style="display:none;">
+    <div class="field">
+      <label for="customW">Width (mm)</label>
+      <input type="number" id="customW" min="5" max="2000" value="100">
+    </div>
+    <div class="field">
+      <label for="customH">Height (mm)</label>
+      <input type="number" id="customH" min="5" max="2000" value="150">
+    </div>
+  </div>
+
+  <div class="card canvas-card">
+    <canvas id="editCanvas"></canvas>
+    <p class="canvas-hint">Drag the four corner markers onto the edges of the page.</p>
+    <div class="canvas-tools">
+      <button id="rotateBtn">Rotate 90°</button>
+      <button id="resetCornersBtn">Reset corners</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label class="label-main" for="brightnessSlider">Brightness</label>
+      <input type="range" id="brightnessSlider" min="-100" max="100" value="0">
+      <span class="qty-val" id="brightnessVal">0</span>
+    </div>
+    <div class="row">
+      <label class="label-main" for="contrastSlider">Contrast</label>
+      <input type="range" id="contrastSlider" min="-100" max="100" value="0">
+      <span class="qty-val" id="contrastVal">0</span>
+    </div>
+    <button class="enhance-btn" id="autoEnhanceBtn">✨ Auto-enhance for a white page</button>
+  </div>
+
+  <div class="card preview-card">
+    <span class="preview-label">Preview</span>
+    <canvas id="previewCanvas"></canvas>
+  </div>
+
+  <div class="btn-row">
+    <button id="savePageBtn">Add page to PDF</button>
+  </div>
+  <div class="btn-row">
+    <button id="cancelEditBtn" class="danger">Cancel</button>
+  </div>
+</div>
+
+<!-- ===================== QUALITY / EXPORT MODAL ===================== -->
+<div class="modal-bg" id="qualityModalBg">
+  <div class="modal">
+    <h2>Create PDF</h2>
+    <div class="quality-grid" id="qualityGrid"></div>
+    <p class="export-progress" id="exportProgress" style="display:none;"></p>
+    <div class="download-area" id="downloadArea" style="display:none;">
+      <a class="dl-btn" id="downloadLink" download="scan.pdf">⬇ Download PDF</a>
+    </div>
+    <div class="btn-row" style="margin-bottom:0;">
+      <button id="generateBtn">Generate PDF</button>
+    </div>
+    <button class="close" id="closeQualityModal">Close</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
