@@ -1,0 +1,9 @@
+{
+  "name": "Scanager",
+  "subdomain": "scanager.michels.world",
+  "tagline": "Manage your Scans",
+  "description": "Verwandelt Fotos von Dokumenten in saubere, entzerrte PDFs – mit Zuschnitt, Farbkorrektur und Fleckenentfernung.",
+  "icon": "/icons/android-chrome-192x192.png",
+  "version": "0.3.0",
+  "tags": ["pdf", "scanner", "dokumente"]
+}
