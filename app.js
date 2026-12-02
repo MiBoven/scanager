@@ -32,32 +32,93 @@ const LOUPE_ZOOM = 3;
    Theme
    ============================================================ */
 const root = document.documentElement;
-const themeToggle = document.getElementById('themeToggle');
+const themeLabel = document.getElementById('themeLabel');
 function setTheme(t) {
   root.setAttribute('data-theme', t);
   localStorage.setItem('scanager-theme', t);
-  themeToggle.textContent = t === 'dark' ? '◐' : '◑';
+  themeLabel.textContent = t === 'dark' ? 'Light mode' : 'Dark mode';
 }
 setTheme(localStorage.getItem('scanager-theme') || 'dark');
-themeToggle.addEventListener('click', () => {
+document.getElementById('themeItem').addEventListener('click', () => {
   setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  closeMenu();
 });
+
+/* ============================================================
+   Header: brand, fullscreen, dropdown menu, About
+   ============================================================ */
+const brand = document.getElementById('brand');
+const menuBtn = document.getElementById('menuBtn');
+const menu = document.getElementById('menu');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+const aboutModalBg = document.getElementById('aboutModalBg');
+
+function closeMenu() { menu.style.display = 'none'; }
+menuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+});
+document.addEventListener('click', (e) => {
+  if (!menu.contains(e.target) && e.target !== menuBtn) closeMenu();
+});
+
+brand.addEventListener('click', () => {
+  if (viewEditor.style.display !== 'none') { uploadQueue = []; showOverview(); }
+});
+brand.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); brand.click(); }
+});
+
+fullscreenBtn.addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+});
+
+document.getElementById('aboutItem').addEventListener('click', () => {
+  closeMenu();
+  aboutModalBg.classList.add('open');
+});
+document.getElementById('closeAboutModal').addEventListener('click', () => aboutModalBg.classList.remove('open'));
+
+/* ============================================================
+   Toast
+   ============================================================ */
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg, ms) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms || 3200);
+}
 
 /* ============================================================
    Settings
    ============================================================ */
 let importQuality = 0.75;
-const settingsToggle = document.getElementById('settingsToggle');
 const settingsModalBg = document.getElementById('settingsModalBg');
 const closeSettingsModal = document.getElementById('closeSettingsModal');
 const importQualitySlider = document.getElementById('importQualitySlider');
 const importQualityVal = document.getElementById('importQualityVal');
+const clearProjectBtn = document.getElementById('clearProjectBtn');
 
-settingsToggle.addEventListener('click', () => settingsModalBg.classList.add('open'));
+document.getElementById('settingsItem').addEventListener('click', () => {
+  closeMenu();
+  settingsModalBg.classList.add('open');
+});
 closeSettingsModal.addEventListener('click', () => settingsModalBg.classList.remove('open'));
 importQualitySlider.addEventListener('input', () => {
   importQuality = parseInt(importQualitySlider.value) / 100;
   importQualityVal.textContent = importQualitySlider.value + '%';
+  scheduleAutosave();
+});
+clearProjectBtn.addEventListener('click', () => {
+  if (pages.length === 0) return;
+  if (!confirm('Delete all pages? This cannot be undone.')) return;
+  pages = [];
+  renderPageList();
+  scheduleAutosave();
+  settingsModalBg.classList.remove('open');
 });
 
 /* ============================================================
@@ -103,9 +164,10 @@ const viewEditor = document.getElementById('view-editor');
 const fileInputCamera = document.getElementById('fileInputCamera');
 const fileInputFiles = document.getElementById('fileInputFiles');
 const takePhotoBtn = document.getElementById('takePhotoBtn');
-const chooseFilesBtn = document.getElementById('chooseFilesBtn');
+const dropZone = document.getElementById('dropZone');
 const pageListEl = document.getElementById('pageList');
 const createPdfBtn = document.getElementById('createPdfBtn');
+const exportProjectBtn = document.getElementById('exportProjectBtn');
 
 const editorTitle = document.getElementById('editorTitle');
 const backBtn = document.getElementById('backBtn');
@@ -376,6 +438,359 @@ async function buildPdf(pagesData) {
 }
 
 /* ============================================================
+   ZIP reader (stored + DEFLATE) — from-scratch, no library
+   ============================================================ */
+const LENGTH_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+const LENGTH_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+const DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+const DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+const CL_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+const FIXED_LIT_LENGTHS = (() => {
+  const a = new Uint8Array(288);
+  for (let i = 0; i < 144; i++) a[i] = 8;
+  for (let i = 144; i < 256; i++) a[i] = 9;
+  for (let i = 256; i < 280; i++) a[i] = 7;
+  for (let i = 280; i < 288; i++) a[i] = 8;
+  return a;
+})();
+const FIXED_DIST_LENGTHS = new Uint8Array(30).fill(5);
+
+function buildHuffTree(lengths, n) {
+  const counts = new Uint16Array(16);
+  for (let i = 0; i < n; i++) counts[lengths[i]]++;
+  counts[0] = 0;
+  const offs = new Uint16Array(16);
+  for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + counts[i - 1];
+  const symbols = new Uint16Array(n);
+  for (let i = 0; i < n; i++) if (lengths[i]) symbols[offs[lengths[i]]++] = i;
+  return { counts, symbols };
+}
+function makeBitReader(data, startByte) {
+  let pos = startByte, bitbuf = 0, bitcnt = 0;
+  return {
+    bit() {
+      if (bitcnt === 0) { bitbuf = data[pos++]; bitcnt = 8; }
+      const b = bitbuf & 1; bitbuf >>>= 1; bitcnt--; return b;
+    },
+    bits(n) { let v = 0; for (let i = 0; i < n; i++) v |= this.bit() << i; return v >>> 0; },
+    alignByte() { bitcnt = 0; },
+    bytePos() { return pos; }
+  };
+}
+function decodeHuffSymbol(br, tree) {
+  let code = 0, first = 0, index = 0;
+  for (let len = 1; len < 16; len++) {
+    code |= br.bit();
+    const count = tree.counts[len];
+    if (code - first < count) return tree.symbols[index + (code - first)];
+    index += count; first += count; first <<= 1; code <<= 1;
+  }
+  return -1;
+}
+/* Raw DEFLATE (RFC 1951) decompression starting at byte offset `startByte` of `data`. */
+function inflateRaw(data, startByte) {
+  const br = makeBitReader(data, startByte);
+  const fixedLit = buildHuffTree(FIXED_LIT_LENGTHS, 288);
+  const fixedDist = buildHuffTree(FIXED_DIST_LENGTHS, 30);
+  let out = new Uint8Array(1 << 16);
+  let len = 0;
+  function ensure(n) {
+    if (len + n <= out.length) return;
+    let size = out.length * 2;
+    while (size < len + n) size *= 2;
+    const next = new Uint8Array(size);
+    next.set(out.subarray(0, len));
+    out = next;
+  }
+  let final = false;
+  while (!final) {
+    final = br.bit() === 1;
+    const type = br.bits(2);
+    if (type === 0) {
+      br.alignByte();
+      const p0 = br.bytePos();
+      const blockLen = data[p0] | (data[p0 + 1] << 8);
+      const start = p0 + 4;
+      ensure(blockLen);
+      for (let i = 0; i < blockLen; i++) out[len++] = data[start + i];
+      Object.assign(br, makeBitReader(data, start + blockLen));
+    } else if (type === 1 || type === 2) {
+      let litTree, distTree;
+      if (type === 1) { litTree = fixedLit; distTree = fixedDist; }
+      else {
+        const hlit = br.bits(5) + 257, hdist = br.bits(5) + 1, hclen = br.bits(4) + 4;
+        const clLengths = new Uint8Array(19);
+        for (let i = 0; i < hclen; i++) clLengths[CL_ORDER[i]] = br.bits(3);
+        const clTree = buildHuffTree(clLengths, 19);
+        const lengths = new Uint8Array(hlit + hdist);
+        let i = 0;
+        while (i < hlit + hdist) {
+          const sym = decodeHuffSymbol(br, clTree);
+          if (sym < 16) lengths[i++] = sym;
+          else if (sym === 16) { const rep = br.bits(2) + 3, prev = lengths[i - 1]; for (let k = 0; k < rep; k++) lengths[i++] = prev; }
+          else if (sym === 17) { const rep = br.bits(3) + 3; for (let k = 0; k < rep; k++) lengths[i++] = 0; }
+          else { const rep = br.bits(7) + 11; for (let k = 0; k < rep; k++) lengths[i++] = 0; }
+        }
+        litTree = buildHuffTree(lengths.subarray(0, hlit), hlit);
+        distTree = buildHuffTree(lengths.subarray(hlit), hdist);
+      }
+      while (true) {
+        const sym = decodeHuffSymbol(br, litTree);
+        if (sym < 256) { ensure(1); out[len++] = sym; }
+        else if (sym === 256) break;
+        else {
+          const li = sym - 257;
+          const length = LENGTH_BASE[li] + br.bits(LENGTH_EXTRA[li]);
+          const dsym = decodeHuffSymbol(br, distTree);
+          const dist = DIST_BASE[dsym] + br.bits(DIST_EXTRA[dsym]);
+          ensure(length);
+          let srcPos = len - dist;
+          for (let k = 0; k < length; k++) { out[len] = out[srcPos]; len++; srcPos++; }
+        }
+      }
+    } else {
+      throw new Error('Unsupported DEFLATE block type');
+    }
+  }
+  return out.subarray(0, len);
+}
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(data) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function readU16(dv, off) { return dv.getUint16(off, true); }
+function readU32(dv, off) { return dv.getUint32(off, true); }
+function findEOCD(dv) {
+  const minPos = Math.max(0, dv.byteLength - 22 - 65536);
+  for (let i = dv.byteLength - 22; i >= minPos; i--) {
+    if (readU32(dv, i) === 0x06054b50) return i;
+  }
+  return -1;
+}
+/* Reads a ZIP's central directory and returns entries with a lazy extract() for each. */
+async function readZip(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const eocd = findEOCD(dv);
+  if (eocd < 0) throw new Error('Not a valid ZIP file');
+  const entryCount = readU16(dv, eocd + 10);
+  let cdOffset = readU32(dv, eocd + 16);
+  const raw = [];
+  for (let i = 0; i < entryCount; i++) {
+    if (readU32(dv, cdOffset) !== 0x02014b50) break;
+    const flags = readU16(dv, cdOffset + 8);
+    const method = readU16(dv, cdOffset + 10);
+    const compSize = readU32(dv, cdOffset + 20);
+    const uncompSize = readU32(dv, cdOffset + 24);
+    const nameLen = readU16(dv, cdOffset + 28);
+    const extraLen = readU16(dv, cdOffset + 30);
+    const commentLen = readU16(dv, cdOffset + 32);
+    const localOffset = readU32(dv, cdOffset + 42);
+    const name = new TextDecoder('utf-8').decode(buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+    raw.push({ name, method, compSize, uncompSize, localOffset, encrypted: (flags & 0x1) !== 0 });
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+  }
+  function extract(entry) {
+    if (entry.encrypted) throw new Error('Encrypted ZIP entries are not supported');
+    const lh = entry.localOffset;
+    if (readU32(dv, lh) !== 0x04034b50) throw new Error('Corrupt ZIP local header');
+    const nameLen = readU16(dv, lh + 26);
+    const extraLen = readU16(dv, lh + 28);
+    const dataStart = lh + 30 + nameLen + extraLen;
+    if (entry.method === 0) return buf.slice(dataStart, dataStart + entry.compSize);
+    if (entry.method === 8) return inflateRaw(buf, dataStart).slice(0, entry.uncompSize);
+    throw new Error('Unsupported ZIP compression method ' + entry.method);
+  }
+  return raw.map(e => ({ ...e, extract: () => extract(e) }));
+}
+
+const IMAGE_EXT_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', heic: 'image/heic', heif: 'image/heif' };
+function extOf(name) { const m = /\.([a-z0-9]+)$/i.exec(name); return m ? m[1].toLowerCase() : ''; }
+
+/* Extracts images from a dropped/pasted/selected ZIP, or flags it as a Scanager project file. */
+async function extractImagesFromZip(blob) {
+  const entries = await readZip(blob);
+  const isProject = entries.some(e => e.name === 'project.json' || e.name.endsWith('/project.json'));
+  if (isProject) return { isProject: true, entries };
+  const images = [];
+  for (const e of entries) {
+    if (e.name.endsWith('/')) continue;
+    const mime = IMAGE_EXT_MIME[extOf(e.name)];
+    if (!mime) continue;
+    try {
+      const data = e.extract();
+      images.push(new File([data], e.name.split('/').pop(), { type: mime }));
+    } catch (err) { /* skip unreadable entries (e.g. encrypted) */ }
+  }
+  return { isProject: false, images };
+}
+
+/* ============================================================
+   ZIP writer (stored, no compression) — for Scanager's own project files
+   ============================================================ */
+function zu16(v) { return [v & 0xFF, (v >>> 8) & 0xFF]; }
+function zu32(v) { return [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF]; }
+function dosDateTime(d) {
+  const time = ((d.getHours() & 0x1F) << 11) | ((d.getMinutes() & 0x3F) << 5) | ((d.getSeconds() >> 1) & 0x1F);
+  const date = (((d.getFullYear() - 1980) & 0x7F) << 9) | (((d.getMonth() + 1) & 0xF) << 5) | (d.getDate() & 0x1F);
+  return { time, date };
+}
+function buildZipStore(files) {
+  const encoder = new TextEncoder();
+  const now = dosDateTime(new Date());
+  const parts = [];
+  let offset = 0;
+  function push(arr) { const u8 = arr instanceof Uint8Array ? arr : new Uint8Array(arr); parts.push(u8); offset += u8.length; }
+  const central = [];
+  for (const f of files) {
+    const nameBytes = encoder.encode(f.name);
+    const crc = crc32(f.data);
+    const localOffset = offset;
+    push([0x50,0x4B,0x03,0x04, 20,0, 0,0, 0,0, ...zu16(now.time), ...zu16(now.date), ...zu32(crc), ...zu32(f.data.length), ...zu32(f.data.length), ...zu16(nameBytes.length), ...zu16(0)]);
+    push(nameBytes);
+    push(f.data);
+    central.push({ nameBytes, crc, size: f.data.length, localOffset });
+  }
+  const cdStart = offset;
+  for (const c of central) {
+    push([0x50,0x4B,0x01,0x02, 20,0, 20,0, 0,0, 0,0, ...zu16(now.time), ...zu16(now.date), ...zu32(c.crc), ...zu32(c.size), ...zu32(c.size), ...zu16(c.nameBytes.length), ...zu16(0), ...zu16(0), ...zu16(0), ...zu16(0), ...zu32(0), ...zu32(c.localOffset)]);
+    push(c.nameBytes);
+  }
+  const cdSize = offset - cdStart;
+  push([0x50,0x4B,0x05,0x06, 0,0, 0,0, ...zu16(central.length), ...zu16(central.length), ...zu32(cdSize), ...zu32(cdStart), ...zu16(0)]);
+  const total = new Uint8Array(offset);
+  let pos = 0;
+  for (const part of parts) { total.set(part, pos); pos += part.length; }
+  return new Blob([total], { type: 'application/zip' });
+}
+
+/* ============================================================
+   Scanager project files (.zip with project.json + page JPEGs)
+   ============================================================ */
+async function buildProjectZip() {
+  const files = [];
+  const metaPages = [];
+  for (const p of pages) {
+    const fname = `pages/page_${p.id}.jpg`;
+    files.push({ name: fname, data: new Uint8Array(await p.sourceBlob.arrayBuffer()) });
+    metaPages.push({
+      id: p.id, naturalW: p.naturalW, naturalH: p.naturalH, corners: p.corners,
+      targetType: p.targetType, mmW: p.mmW, mmH: p.mmH, name: p.name,
+      brightness: p.brightness, exposure: p.exposure, contrast: p.contrast,
+      shadows: p.shadows, highlights: p.highlights, saturation: p.saturation,
+      autoEnhance: p.autoEnhance, autoLevels: p.autoLevels,
+      maskDataUrl: p.maskDataUrl || null, thumb: p.thumb, sourceFile: fname
+    });
+  }
+  const project = { app: 'Scanager', formatVersion: 1, pageIdCounter, importQuality, selectedQuality, pages: metaPages };
+  files.unshift({ name: 'project.json', data: new TextEncoder().encode(JSON.stringify(project)) });
+  return buildZipStore(files);
+}
+async function importProjectZip(entries) {
+  const projectEntry = entries.find(e => e.name === 'project.json');
+  if (!projectEntry) throw new Error('No project.json found in ZIP');
+  const project = JSON.parse(new TextDecoder().decode(projectEntry.extract()));
+  const byName = {};
+  for (const e of entries) byName[e.name] = e;
+  const newPages = [];
+  for (const mp of project.pages || []) {
+    const fileEntry = byName[mp.sourceFile];
+    if (!fileEntry) continue;
+    const blob = new Blob([fileEntry.extract()], { type: 'image/jpeg' });
+    newPages.push({
+      id: mp.id, sourceBlob: blob, naturalW: mp.naturalW, naturalH: mp.naturalH,
+      corners: mp.corners, targetType: mp.targetType, mmW: mp.mmW, mmH: mp.mmH,
+      name: mp.name || '', brightness: mp.brightness, exposure: mp.exposure, contrast: mp.contrast,
+      shadows: mp.shadows, highlights: mp.highlights, saturation: mp.saturation,
+      autoEnhance: mp.autoEnhance, autoLevels: mp.autoLevels, maskDataUrl: mp.maskDataUrl || null,
+      thumb: mp.thumb
+    });
+  }
+  pages = newPages;
+  pageIdCounter = project.pageIdCounter || newPages.reduce((m, p) => Math.max(m, p.id), 0);
+  if (typeof project.importQuality === 'number') {
+    importQuality = project.importQuality;
+    importQualitySlider.value = Math.round(importQuality * 100);
+    importQualityVal.textContent = importQualitySlider.value + '%';
+  }
+  if (project.selectedQuality) selectedQuality = project.selectedQuality;
+  renderPageList();
+  scheduleAutosave();
+}
+
+/* ============================================================
+   Autosave (IndexedDB) — the single open project only
+   ============================================================ */
+const DB_NAME = 'scanager-db';
+const DB_STORE = 'autosave';
+let dbPromise = null;
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+async function idbGet(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbSet(key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    tx.objectStore(DB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+let autosaveTimer = null;
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(saveAutosave, 400);
+}
+async function saveAutosave() {
+  try { await idbSet('current', { pages, pageIdCounter, importQuality, selectedQuality }); }
+  catch (err) { /* best-effort */ }
+}
+async function loadAutosave() {
+  try {
+    const saved = await idbGet('current');
+    if (saved && Array.isArray(saved.pages) && saved.pages.length) {
+      pages = saved.pages;
+      pageIdCounter = saved.pageIdCounter || pages.reduce((m, p) => Math.max(m, p.id), 0);
+      if (typeof saved.importQuality === 'number') {
+        importQuality = saved.importQuality;
+        importQualitySlider.value = Math.round(importQuality * 100);
+        importQualityVal.textContent = importQualitySlider.value + '%';
+      }
+      if (saved.selectedQuality) selectedQuality = saved.selectedQuality;
+      renderPageList();
+    }
+  } catch (err) { /* best-effort */ }
+}
+
+/* ============================================================
    Image loading helpers
    ============================================================ */
 async function decodeToCanvas(blob) {
@@ -446,7 +861,6 @@ function loadImageToCanvas(dataUrl, w, h) {
    Overview: adding photos
    ============================================================ */
 takePhotoBtn.addEventListener('click', () => fileInputCamera.click());
-chooseFilesBtn.addEventListener('click', () => fileInputFiles.click());
 
 function queueFiles(fileList) {
   const files = Array.from(fileList).filter(f => f.type.startsWith('image/'));
@@ -455,7 +869,69 @@ function queueFiles(fileList) {
   processNextInQueue();
 }
 fileInputCamera.addEventListener('change', () => { queueFiles(fileInputCamera.files); fileInputCamera.value = ''; });
-fileInputFiles.addEventListener('change', () => { queueFiles(fileInputFiles.files); fileInputFiles.value = ''; });
+fileInputFiles.addEventListener('change', () => { handleIncomingFiles(fileInputFiles.files); fileInputFiles.value = ''; });
+
+/* Drag & drop + paste, and ZIP routing (images → queue, project.json → import) */
+dropZone.addEventListener('click', () => fileInputFiles.click());
+dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dropZone.click(); } });
+['dragenter', 'dragover'].forEach(evt => dropZone.addEventListener(evt, (e) => { e.preventDefault(); dropZone.classList.add('drag'); }));
+['dragleave', 'drop'].forEach(evt => dropZone.addEventListener(evt, (e) => { e.preventDefault(); dropZone.classList.remove('drag'); }));
+dropZone.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.files.length) handleIncomingFiles(e.dataTransfer.files); });
+
+document.addEventListener('paste', (e) => {
+  if (viewEditor.style.display !== 'none') return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const files = e.clipboardData && e.clipboardData.files;
+  if (files && files.length) { e.preventDefault(); handleIncomingFiles(files); }
+});
+
+function handleIncomingFiles(fileList) {
+  const files = Array.from(fileList);
+  const images = files.filter(f => f.type.startsWith('image/'));
+  const zips = files.filter(f => f.type === 'application/zip' || /\.zip$/i.test(f.name));
+  if (images.length) queueFiles(images);
+  zips.forEach(handleZipFile);
+}
+
+async function handleZipFile(zipFile) {
+  try {
+    const result = await extractImagesFromZip(zipFile);
+    if (result.isProject) {
+      if (pages.length > 0 && !confirm('Import this project? This replaces all current pages.')) return;
+      await importProjectZip(result.entries);
+      showToast('Project imported.');
+    } else if (result.images.length === 0) {
+      showToast('No images found in that ZIP.');
+    } else {
+      uploadQueue.push(...result.images);
+      showToast(result.images.length + ' photo(s) added from ZIP.');
+      processNextInQueue();
+    }
+  } catch (err) {
+    showToast('Could not read that ZIP file.');
+  }
+}
+
+exportProjectBtn.addEventListener('click', async () => {
+  if (pages.length === 0) return;
+  exportProjectBtn.disabled = true;
+  try {
+    const blob = await buildProjectZip();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = timestampedName().replace(/^scan_/, 'scanager_project_') + '.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Project exported.');
+  } catch (err) {
+    showToast('Could not export the project.');
+  }
+  exportProjectBtn.disabled = false;
+});
 
 async function processNextInQueue() {
   if (uploadQueue.length === 0) return;
@@ -887,6 +1363,7 @@ savePageBtn.addEventListener('click', async () => {
   }
   editingPageId = null;
   renderPageList();
+  scheduleAutosave();
 
   if (uploadQueue.length > 0) {
     await processNextInQueue();
@@ -903,9 +1380,11 @@ function renderPageList() {
   if (pages.length === 0) {
     pageListEl.innerHTML = '<p class="empty-state">No pages yet. Add a photo to get started.</p>';
     createPdfBtn.disabled = true;
+    exportProjectBtn.disabled = true;
     return;
   }
   createPdfBtn.disabled = false;
+  exportProjectBtn.disabled = false;
   pages.forEach((p, i) => {
     const row = document.createElement('div');
     row.className = 'page-item';
@@ -959,11 +1438,13 @@ function movePage(i, dir) {
   if (j < 0 || j >= pages.length) return;
   [pages[i], pages[j]] = [pages[j], pages[i]];
   renderPageList();
+  scheduleAutosave();
 }
 function deletePage(id) {
   if (!confirm('Remove this page?')) return;
   pages = pages.filter(p => p.id !== id);
   renderPageList();
+  scheduleAutosave();
 }
 
 /* ============================================================
@@ -1054,3 +1535,10 @@ generateBtn.addEventListener('click', async () => {
    Init
    ============================================================ */
 renderPageList();
+loadAutosave();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

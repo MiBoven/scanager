@@ -2,52 +2,86 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#131313">
-<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
-<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-<link rel="icon" href="/favicon.ico">
+<meta name="description" content="Turn photos into clean, straightened PDF pages — entirely in your browser. Nothing is uploaded.">
+<meta property="og:title" content="Scanager">
+<meta property="og:description" content="Manage your Scans! Turn photos into clean, straightened PDF pages — entirely in your browser. Nothing is uploaded.">
+<meta property="og:image" content="https://scanager.michels.world/icons/android-chrome-512x512.png">
+<meta property="og:url" content="https://scanager.michels.world/">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scanager">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="style.css">
 <title>Scanager - Manage your Scans</title>
 </head>
 <body>
 
+<header>
+  <div class="brand" id="brand" role="button" tabindex="0" title="Home" aria-label="Scanager — home">
+    <img src="/icons/android-chrome-192x192.png" alt="" class="brand-logo" width="40" height="40">
+    <div class="brand-text">
+      <h1>Scanager</h1>
+      <p class="brand-sub">Manage your Scans</p>
+    </div>
+  </div>
+  <div class="header-actions">
+    <button class="icon" id="fullscreenBtn" title="Fullscreen" aria-label="Toggle fullscreen">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+    <div class="menu-wrap">
+      <button class="icon" id="menuBtn" title="Menu" aria-label="Menu" aria-haspopup="true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="dropdown" id="menu" style="display:none" role="menu">
+        <button type="button" role="menuitem" id="themeItem"><span class="mi-icon">◐</span><span id="themeLabel">Light mode</span></button>
+        <button type="button" role="menuitem" id="settingsItem"><span class="mi-icon">⚙</span>Settings</button>
+        <button type="button" role="menuitem" id="aboutItem"><span class="mi-icon">ⓘ</span>About</button>
+      </div>
+    </div>
+  </div>
+</header>
+
 <!-- ===================== OVERVIEW ===================== -->
 <div id="view-overview">
-  <header>
-    <h1>Scanager</h1>
-    <div class="row" style="gap:6px;">
-      <button class="icon" id="settingsToggle" title="Settings">⚙</button>
-      <button class="icon" id="themeToggle" title="Toggle theme">◐</button>
-    </div>
-  </header>
   <p class="sub">Turn photos into clean, straightened PDF pages — entirely in your browser. Nothing is uploaded.</p>
 
   <input type="file" id="fileInputCamera" accept="image/*" capture="environment">
-  <input type="file" id="fileInputFiles" accept="image/*" multiple>
+  <input type="file" id="fileInputFiles" accept="image/*,application/zip,.zip" multiple>
 
   <div class="btn-row">
     <button id="takePhotoBtn">📷 Take photo</button>
-    <button id="chooseFilesBtn" class="secondary">🖼 Choose files</button>
+  </div>
+
+  <div class="drop" id="dropZone" tabindex="0" role="button" aria-label="Choose photos or a ZIP file">
+    <svg class="drop-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></svg>
+    <p><strong>Tap to choose photos or a ZIP</strong><br><span>or drag &amp; drop, or paste with Ctrl+V</span></p>
+    <p class="drop-formats">JPG · PNG · WebP · ZIP (photos or a saved project)</p>
   </div>
 
   <div id="pageList"></div>
 
   <div class="btn-row">
     <button id="createPdfBtn" class="secondary" disabled>Create PDF</button>
+    <button id="exportProjectBtn" class="secondary" disabled>⇪ Export project</button>
   </div>
 
-  <footer>Scanager - Manage your Scans · v0.2.0</footer>
+  <footer>Scanager - Manage your Scans · v<span id="versionFooter">0.3.0</span></footer>
 </div>
 
 <!-- ===================== EDITOR ===================== -->
 <div id="view-editor">
-  <header>
+  <div class="editor-bar">
     <button class="link" id="backBtn">‹ Back</button>
     <span class="label-main" id="editorTitle">New page</span>
     <span style="width:36px"></span>
-  </header>
+  </div>
 
   <div class="card">
     <label for="pageNameInput" class="field-label">Page name (optional)</label>
@@ -183,9 +217,28 @@
       <span class="qty-val" id="importQualityVal">75%</span>
     </div>
     <p class="canvas-hint" style="margin:10px 0 0;">Every added photo is converted to a JPG at this quality right away, to keep memory use low. Lower values mean smaller files but more visible compression.</p>
+    <p class="canvas-hint" style="margin-top:18px;">Your pages are saved automatically on this device.</p>
+    <div class="btn-row" style="margin-bottom:0;">
+      <button id="clearProjectBtn" class="danger">Delete all pages</button>
+    </div>
     <button class="close" id="closeSettingsModal">Done</button>
   </div>
 </div>
+
+<!-- ===================== About ===================== -->
+<div class="modal-bg" id="aboutModalBg">
+  <div class="modal about">
+    <img src="/icons/android-chrome-192x192.png" alt="" class="about-logo" width="72" height="72">
+    <h2>Scanager</h2>
+    <p class="about-sub">Manage your Scans</p>
+    <p class="about-version">Version <span id="versionAbout">0.3.0</span></p>
+    <p>Turn photos of documents, business cards or anything else into clean, straightened PDF pages — with perspective correction, brightness/color adjustments and a spot-whitening brush.</p>
+    <p class="about-privacy"><strong>Privacy:</strong> your photos are processed only on your device and never uploaded. No tracking, no cookies — only your theme, settings and current pages are stored locally in your browser.</p>
+    <button class="close" id="closeAboutModal">Close</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
 
 <script src="app.js"></script>
 </body>
